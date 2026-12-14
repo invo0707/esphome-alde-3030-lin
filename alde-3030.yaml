@@ -1,0 +1,341 @@
+# =====================================================================
+# alde-3030.yaml  -  ESPHome: Alde Compact 3030 via LIN (yellow RJ12 socket)
+# Version 2.3 (12/2026) - License: MIT - use at your own risk (gas heater!)
+#
+# Hardware (see README):
+#   ESP32 GPIO17 (TX) -> LIN module TXD input
+#   LIN module RXD output -> Schottky diode 1N5819 (cathode to module) -> GPIO16
+#   ESP32 3V3 -> module SLP, GND -> GND
+#   Module bus side: LIN <- RJ12 pin 4, GND <- RJ12 pin 2 + vehicle ground,
+#   12V <- vehicle 12 V via fuse, INH bridged to LIN (ESP is LIN master)
+#
+# Switch "Abfrage aktiv": off = listen only (detects another master),
+#                         on  = register + poll info block every 500 ms + control
+# Entity names are German, see README.en.md for a translation table.
+# =====================================================================
+
+substitutions:
+  name: alde-3030
+  friendly_name: Alde
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  includes:
+    - alde_lin.h
+  on_boot:
+    - priority: -100
+      then:
+        - lambda: 'alde::init(17, 16);'   # TX-Pin, RX-Pin
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_ESP_TASK_WDT_TIMEOUT_S: "30"
+
+logger:
+  level: INFO
+
+debug:
+  update_interval: 60s
+
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "Alde Fallback"
+    password: !secret fallback_password
+
+captive_portal:
+
+# Optional statt/zusaetzlich zur API / optional instead of or in addition to the API:
+# mqtt:
+#   broker: !secret mqtt_host
+#   username: !secret mqtt_username
+#   password: !secret mqtt_password
+#   topic_prefix: alde-3030
+
+number:
+  - platform: template
+    name: "Solltemperatur"
+    id: soll_setzen
+    icon: mdi:thermostat
+    unit_of_measurement: "°C"
+    min_value: 5
+    max_value: 30
+    step: 0.5
+    mode: box
+    update_interval: 5s
+    lambda: 'return alde::soll1();'
+    set_action:
+      - lambda: |-
+          if (!id(abfrage_aktiv).state) { ESP_LOGW("alde", "Abfrage aus - Soll nicht gesendet"); return; }
+          alde::soll_setzen(x);
+
+select:
+  - platform: template
+    name: "Elektro-Stufe"
+    icon: mdi:flash
+    options: ["aus", "1 kW", "2 kW", "3 kW"]
+    update_interval: 5s
+    lambda: |-
+      if (!alde::da()) return {};
+      static const char *o[4] = {"aus", "1 kW", "2 kW", "3 kW"};
+      return std::string(o[(alde::z.info[4] >> 6) & 3]);
+    set_action:
+      - lambda: |-
+          if (!id(abfrage_aktiv).state) return;
+          int kw = x == "aus" ? 0 : x == "1 kW" ? 1 : x == "2 kW" ? 2 : 3;
+          alde::elektro_setzen(kw);
+  - platform: template
+    name: "Warmwasser-Modus"
+    icon: mdi:water-boiler
+    options: ["aus", "an", "Boost"]
+    update_interval: 5s
+    lambda: |-
+      int m = alde::warmwasser();
+      if (m < 0 || m > 2) return {};
+      static const char *o[3] = {"aus", "an", "Boost"};
+      return std::string(o[m]);
+    set_action:
+      - lambda: |-
+          if (!id(abfrage_aktiv).state) return;
+          alde::ww_setzen(x == "aus" ? 0 : x == "an" ? 1 : 2);
+
+switch:
+  - platform: template
+    name: "Alde"
+    icon: mdi:power
+    lambda: 'return alde::heizung_an();'
+    turn_on_action:
+      - lambda: 'if (id(abfrage_aktiv).state) alde::an_setzen(true);'
+    turn_off_action:
+      - lambda: 'if (id(abfrage_aktiv).state) alde::an_setzen(false);'
+  - platform: template
+    name: "Gas"
+    icon: mdi:fire
+    lambda: 'return alde::gas_frei();'
+    turn_on_action:
+      - lambda: 'if (id(abfrage_aktiv).state) alde::gas_setzen(true);'
+    turn_off_action:
+      - lambda: 'if (id(abfrage_aktiv).state) alde::gas_setzen(false);'
+  - platform: template
+    name: "Abfrage aktiv"
+    id: abfrage_aktiv
+    icon: mdi:swap-horizontal
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+
+button:
+  - platform: restart
+    name: "Neustart"
+  - platform: template
+    name: "LIN-Pegeltest"
+    icon: mdi:sine-wave
+    entity_category: diagnostic
+    on_press:
+      - lambda: 'alde::pegeltest_start();'
+
+sensor:
+  - platform: template
+    name: "Raum Zone 1"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+    update_interval: 5s
+    lambda: 'return alde::raum1();'
+    filters:
+      - or:
+          - delta: 0.4
+          - heartbeat: 10min
+  - platform: template
+    name: "Raum Zone 2"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+    update_interval: 5s
+    lambda: 'return alde::raum2();'
+    filters:
+      - or:
+          - delta: 0.4
+          - heartbeat: 10min
+  - platform: template
+    name: "Aussentemperatur"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+    update_interval: 5s
+    lambda: 'return alde::aussen();'
+    filters:
+      - or:
+          - delta: 0.4
+          - heartbeat: 10min
+  - platform: template
+    name: "Soll Zone 1"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+    update_interval: 5s
+    lambda: 'return alde::soll1();'
+    filters:
+      - or:
+          - delta: 0.4
+          - heartbeat: 10min
+  - platform: template
+    name: "Soll Zone 2"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+    update_interval: 5s
+    lambda: 'return alde::soll2();'
+    filters:
+      - or:
+          - delta: 0.4
+          - heartbeat: 10min
+  - platform: template
+    name: "Elektro"
+    unit_of_measurement: "kW"
+    icon: mdi:flash
+    accuracy_decimals: 0
+    update_interval: 5s
+    lambda: 'return alde::elektro_kw();'
+    filters:
+      - or:
+          - delta: 0.5
+          - heartbeat: 10min
+  - platform: template
+    name: "Fremde LIN-Rahmen"
+    icon: mdi:counter
+    accuracy_decimals: 0
+    update_interval: 30s
+    entity_category: diagnostic
+    lambda: 'return (float) alde::z.fremde_frames;'
+    filters:
+      - or:
+          - delta: 1
+          - heartbeat: 30min
+  - platform: wifi_signal
+    name: "WLAN-Signal"
+    update_interval: 300s
+  - platform: uptime
+    name: "Laufzeit"
+    update_interval: 60s
+    entity_category: diagnostic
+
+binary_sensor:
+  - platform: template
+    name: "Verbunden"
+    device_class: connectivity
+    lambda: 'return alde::z.verbunden;'
+  - platform: template
+    name: "Anderer Master am Bus"
+    device_class: problem
+    entity_category: diagnostic
+    lambda: 'return alde::fremder_master();'
+  - platform: template
+    name: "Gas gewaehlt"
+    lambda: 'return alde::gas_frei();'
+  - platform: template
+    name: "Gasventil offen (unbestaetigt)"
+    entity_category: diagnostic
+    lambda: 'return alde::gasventil();'
+  - platform: template
+    name: "Alde eingeschaltet"
+    device_class: power
+    lambda: 'return alde::heizung_an();'
+  - platform: template
+    name: "Heizt"
+    device_class: heat
+    lambda: 'return alde::heizt();'
+  - platform: template
+    name: "Brenner laeuft"
+    device_class: heat
+    lambda: 'return alde::beschaeftigt();'
+  - platform: template
+    name: "Stoerung"
+    device_class: problem
+    lambda: 'return alde::stoerung();'
+  - platform: template
+    name: "Landstrom"
+    device_class: plug
+    lambda: 'return alde::landstrom();'
+  - platform: template
+    name: "Pumpe"
+    device_class: running
+    lambda: 'return alde::pumpe();'
+
+text_sensor:
+  - platform: template
+    name: "Warmwasser"
+    icon: mdi:water-boiler
+    update_interval: 5s
+    lambda: |-
+      switch (alde::warmwasser()) {
+        case 0: return {"aus"};
+        case 1: return {"an"};
+        case 2: return {"Boost"};
+        case 3: return {"?"};
+        default: return {"–"};
+      }
+  - platform: template
+    name: "Rohdaten"
+    icon: mdi:code-brackets
+    entity_category: diagnostic
+    update_interval: 10s
+    lambda: 'return {alde::z.roh};'
+  - platform: template
+    name: "Pruefsumme"
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: |-
+      if (alde::z.pruefsumme == 0) return {"klassisch"};
+      if (alde::z.pruefsumme == 1) return {"erweitert"};
+      return {"–"};
+  - platform: template
+    name: "LIN-Diagnose"
+    icon: mdi:bug-outline
+    entity_category: diagnostic
+    update_interval: 10s
+    lambda: |-
+      return {"Abfragen " + std::to_string(alde::z.abfragen) + ", leer " + std::to_string(alde::z.leer) +
+              ", ohne Echo " + std::to_string(alde::z.ohne_echo) + ", Antworten " + std::to_string(alde::z.antworten) +
+              " | " + alde::z.diag};
+  - platform: template
+    name: "Steuerung"
+    icon: mdi:send-check
+    entity_category: diagnostic
+    update_interval: 2s
+    lambda: 'return {alde::z.steuer_status};'
+  - platform: debug
+    reset_reason:
+      name: "Neustartgrund"
+  - platform: wifi_info
+    ip_address:
+      name: "IP-Adresse"
+    ssid:
+      name: "WLAN-Name"
+
+interval:
+  - interval: 500ms
+    then:
+      - lambda: |-
+          if (alde::pegeltest_aktiv()) { alde::pegeltest_schritt(); return; }
+          if (id(abfrage_aktiv).state) {
+            if (!alde::z.angemeldet) alde::anmelden();
+            else if (alde::steuern_faellig()) alde::steuern();
+            else alde::abfrage();
+          } else {
+            alde::z.verbunden = false;
+            alde::z.angemeldet = false;
+            alde::mithoeren();
+          }
