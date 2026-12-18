@@ -61,6 +61,14 @@ GND ───────────────────► GND            
 4. Compile and flash (first time via USB, then over the air).
 5. The switch **"Abfrage aktiv"** (polling active) is **on** by default. For a first test you may switch it off (listen only).
 
+## Important: control frames reset the pump to "Auto"
+
+Tested 18 Dec 2026: **every control frame (0x1A) sent by the ESP** – setpoint, gas, electric, water or on/off – switches the panel's pump mode from "continuous" back to **"Auto"**. This happens regardless of byte 5 bit 7 or bytes 6/7 (both tested). Set at the panel itself, "continuous" survives switching off and on.
+
+If you use a second heat source (e.g. a diesel heater) through the Alde circuit and need the pump on "continuous", do **not** control the Alde via LIN in that mode – only read it (watch the pump bit, byte 5 bit 7).
+
+For reference: on the **red** bus (panel ↔ heater, 9600 baud, listen only!) the panel sends ID 0x03 byte 0 = `40` while the pump runs (otherwise `00`).
+
 ## Troubleshooting
 
 - **"LIN-Diagnose" shows "nichts empfangen (auch kein Echo)"** (nothing received, not even the echo): the module echoes every byte back – if not even the echo arrives, the problem is between ESP and module (not the Alde).

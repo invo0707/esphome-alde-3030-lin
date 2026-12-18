@@ -61,6 +61,14 @@ GND ───────────────────► GND            
 4. Kompilieren und flashen (erstmals per USB, danach per WLAN).
 5. Schalter **„Abfrage aktiv"** ist ab Werk **an**. Zum ersten Test kann er aus bleiben (nur mithören).
 
+## Wichtig: Steuerbefehle setzen die Pumpe auf „Auto“
+
+Getestet am 18.12.2026: **Jeder Steuerblock (0x1A) vom ESP** – egal ob Soll, Gas, Elektro, Warmwasser oder Ein/Aus – stellt am Bedienteil den Pumpenmodus von „Dauer“ auf **„Auto“** zurück. Das passiert unabhängig davon, was in Byte 5 Bit 7 oder in Byte 6/7 steht (beides getestet). Am Bedienteil selbst bleibt „Dauer“ auch über Aus/Ein erhalten.
+
+Wer eine zweite Wärmequelle (z. B. Dieselheizung) über den Alde-Kreislauf nutzt und dafür die Pumpe auf „Dauer“ braucht, sollte die Alde während dieses Betriebs **nicht** über LIN steuern, sondern nur lesen (Pumpen-Bit Byte 5 Bit 7 überwachen).
+
+Zum Vergleich: Auf dem **roten** Bus (Bedienteil ↔ Heizung, 9600 Baud, nur mithören!) schickt das Bedienteil bei laufender Pumpe in ID 0x03 Byte 0 = `40` (sonst `00`).
+
 ## Fehlersuche
 
 - **„LIN-Diagnose" zeigt „nichts empfangen (auch kein Echo)":** Das Modul sendet jedes Byte als Echo zurück – kommt nicht einmal das Echo, liegt der Fehler zwischen ESP und Modul (nicht an der Alde).
